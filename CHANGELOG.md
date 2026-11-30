@@ -3,6 +3,33 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/);
 each build phase is released as a minor version.
 
+## [0.9.5] - Security paper and stamps, honest verdicts, commented code
+
+### Added
+- **"Not verified" check:** when nothing on a page could be read (no bank template matched, not a
+  readable cheque or invoice), the risk stage adds `NOT_VERIFIED` (40 points, Medium). Before,
+  such a page scored 0 and was shown as "Safe to approve" although nothing had been checked.
+- **Signature panel** on the review screen: whether the cheque is signed (ink share, confidence),
+  whether it matches the account's saved signatures (shape similarity against the pass mark,
+  distance and limit), and why a check could not run (bank not recognised, no references, account
+  not read).
+- **Line-by-line comments** in every Python file of `findoc/` (about 4,400 comment lines; the
+  code itself is unchanged).
+
+### Changed
+- **New look, "security paper and stamps":** pale cheque-paper green with a guilloche band in the
+  sidebar, a bank-seal logo, Atkinson Hyperlegible and Zilla Slab type, and Approve / Escalate /
+  Reject as rubber stamps that leave a dated imprint on decided documents. Dark mode included.
+- **README** rewritten for readers new to the project: what each stage does and where its code
+  is, results against baselines, what is new compared with earlier work, a pipeline diagram,
+  engineering and limitations. The tech stack now lists only what the code uses.
+- Course-outcome tags removed from docstrings; two docstrings that named components the code
+  does not use (SuperPoint + LightGlue, MVS) corrected.
+
+### Fixed
+- The stamp texture's data URL used `svg%2Bxml` as its type, so browsers could not load the mask
+  and the decision buttons were invisible.
+
 ## [0.9.4] - New visual theme
 
 ### Changed

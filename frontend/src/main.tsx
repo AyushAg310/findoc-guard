@@ -9,6 +9,11 @@ import Queue from "./pages/Queue";
 import Review from "./pages/Review";
 import Upload from "./pages/Upload";
 import { CommandPalette, ShortcutsDialog, ToastProvider, useGlobalKeys, useTheme } from "./ui";
+import "@fontsource/atkinson-hyperlegible/400.css";
+import "@fontsource/atkinson-hyperlegible/700.css";
+import "@fontsource/zilla-slab/500.css";
+import "@fontsource/zilla-slab/600.css";
+import "@fontsource/zilla-slab/700.css";
 import "./styles.css";
 
 // Pages most people never open are loaded on demand

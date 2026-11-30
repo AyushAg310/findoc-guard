@@ -2,37 +2,122 @@
 
 # FinDoc Guard
 
-**3D-aware cheque and invoice processing with explainable fraud detection**
+**Phone photo or video of a cheque or invoice → a checked, structured record and an explainable fraud report.**
 
 [![CI](https://github.com/AyushAg310/findoc-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/AyushAg310/findoc-guard/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
+![Tests](https://img.shields.io/badge/tests-246%20passing-brightgreen)
+![Coverage](https://img.shields.io/badge/coverage-94%25-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Status](https://img.shields.io/badge/status-Phase%208%20of%209-orange)
+
+[What it does](#what-it-does) · [Results](#results) · [What's new](#whats-new-compared-with-earlier-work) · [How it works](#how-it-works) · [Run it](#quick-start) · [Learning guide](docs/learn/README.md)
+
+![Review screen: a cheque whose amount in words and figures disagree](docs/images/phase8_review.png)
 
 </div>
 
-FinDoc Guard turns a phone photo or a short video of a cheque or invoice into a validated,
-structured record and an explainable fraud report. Its core contribution is a **multi-view 3D
-reconstruction module** that flattens folded or curled documents before extraction, while
-**preserving the forensic evidence** that tamper detection relies on.
+FinDoc Guard is a computer vision system for Indian cheques and GST invoices. You upload a phone
+photo or a short video; it finds the page, **flattens it (in 3D if the paper is bent)**,
+recognises the bank, reads every field, runs fraud checks and gives a **0–100 risk score with the
+reason for every point**. A reviewer approves, escalates or rejects it in a web app.
 
-> Computer Vision term project, LNMIIT Jaipur. Only synthetic or consented documents are used.
+> Built by **Ayush** ([@AyushAg310](https://github.com/AyushAg310)) and **Jash** as the Computer
+> Vision term project at LNMIIT Jaipur. Only synthetic or consented documents are used; real
+> cheques, models and datasets are never committed.
 
-## Why
+## What it does
 
-Banks and small businesses still key in cheques and invoices by hand. Phone capture makes it
-worse: real documents are folded and crumpled, a flat perspective correction can't undo that,
-and naive dewarping resamples the image in ways that erase tamper traces.
+| Stage | Technique | Code |
+| --- | --- | --- |
+| Video → best frame | KLT optical flow with a forward-backward check, homography + RANSAC, keyframe selection | [`findoc/track/`](findoc/track) |
+| Find the page | **U-Net** segmentation (PyTorch → ONNX, run in OpenCV DNN), classical edge fallback | [`findoc/segment/`](findoc/segment), [`preprocess/detect.py`](findoc/preprocess/detect.py) |
+| Flatten a bent page | **Structure from motion** (SIFT, essential matrix, PnP, bundle adjustment, focal-length search), thin-plate surface, **ARAP** unrolling | [`findoc/recon3d/`](findoc/recon3d) |
+| Flatten a flat page | Perspective homography, shadow removal | [`preprocess/`](findoc/preprocess) |
+| Which bank? | SIFT + RANSAC against each bank's blank cheque | [`localize/align.py`](findoc/localize/align.py) |
+| Read the fields | Template ink subtraction + EasyOCR; LayoutLMv3 for invoices | [`findoc/recognize/`](findoc/recognize) |
+| Edited areas | JPEG recompression error curves per 16×16 block + gradient-boosted trees → heatmap | [`fraud/tamper.py`](findoc/fraud/tamper.py) |
+| Same cheque twice | SIFT on the handwriting + RANSAC | [`fraud/duplicates.py`](findoc/fraud/duplicates.py) |
+| Signature | HOG + ink-layout grid, compared with the account's saved signatures | [`fraud/signature.py`](findoc/fraud/signature.py) |
+| Rules | Amount in words = figures, stale / post-dated, IFSC, MICR, GSTIN check digit, GST arithmetic | [`fraud/rules.py`](findoc/fraud/rules.py), [`fraud/invoice_rules.py`](findoc/fraud/invoice_rules.py) |
+| Risk score | Points × severity × confidence, every contribution listed | [`fraud/risk.py`](findoc/fraud/risk.py) |
+| Product | FastAPI + PostgreSQL job queue (`SKIP LOCKED`), React review desk, audit log, Docker | [`app/`](app), [`frontend/`](frontend) |
 
-## Novelty
+## Results
 
-Existing work covers isolated tasks: LayoutLMv3 receipt extraction, cheque field localization,
-document dewarping and tamper detection. FinDoc Guard unifies them into one deployable pipeline:
-multi-view 3D reconstruction flattens folded documents while preserving forensic evidence,
-template alignment handles cheques, LayoutLMv3 handles invoices, and Indian-format validation
-feeds an explainable fraud score.
+Every step is compared with the simple way of doing it, on data where the right answer is known.
 
-## Current capability (Phase 8)
+| Step | FinDoc Guard | Simple baseline |
+| --- | --- | --- |
+| Choosing the video frame: fields read correctly | **94.4%** | 19.0% (first frame) |
+| Finding the page in 320 hard photos | **96%** | 45% (edge detection) |
+| Flattening a folded cheque: position error (% of width) | **0.072%** | 0.179% (2D homography) |
+| Recognising the bank (144 photos, 12 banks) | **100%**, box overlap 0.995 | — |
+| Tamper map: edited vs untouched pixels (AUC) | **0.953** on the original capture | 0.858 on the flattened page |
+| Forged cheques: edited field named / clean flagged | **97.5%** / **0%** | — |
+| Invoice line items at 3% OCR errors (F1) | **0.93** (LayoutLMv3) | 0.63 (rules) |
+| Photo to review-ready / 500 queued jobs | **~2.5 s** / each processed exactly once | — |
+
+On 15 real invoice photos with planted mistakes, all 15 were caught (1 of 15 clean invoices was
+sent for a second look). Most figures are on synthetic data, because only synthetic data gives exact
+ground truth (true corners, true 3D shape, true edited pixels) and real cheques are private. The
+scripts are in [`experiments/`](experiments) and every number is explained in the
+[learning guide](docs/learn/README.md).
+
+## What's new compared with earlier work
+
+| Earlier work | What it does | What FinDoc Guard adds |
+| --- | --- | --- |
+| DocUNet (CVPR 2018), DewarpNet (ICCV 2019) | A network *guesses* the paper's shape from one photo | Measures the real shape from a few video frames, unrolls it like paper (no stretching), and falls back to 2D when the page is flat |
+| COLMAP (CVPR 2016) | General structure from motion | Tuned for a nearly flat sheet on a desk: focal-length search, desk-relative surface, checks that reject a collapsed reconstruction |
+| JPEG ghosts (Farid 2009), DocTamper (CVPR 2023) | Forgery detection on clean images and scans | Detects edits on the **original capture before flattening** (which would erase the traces), then maps the heatmap onto each cheque field |
+| LayoutLMv3 (ACM MM 2022) | Reads document layouts | Fine-tuned on synthetic GST invoices; its output is cross-checked by the invoice arithmetic |
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Photo or video] --> B{Video?}
+    B -- yes --> C[KLT tracking<br/>best frame + keyframes]
+    B -- no --> D
+    C --> D[Quality check<br/>blur, exposure]
+    D --> E[Find page<br/>U-Net]
+    E --> F{Page bent?}
+    F -- yes --> G[3D: SfM + ARAP<br/>flatten]
+    F -- no --> H[2D homography]
+    G --> I[Bank template<br/>SIFT + RANSAC]
+    H --> I
+    I --> J[Read fields<br/>OCR / LayoutLMv3]
+    J --> K[Rules]
+    E -. original capture .-> L[Tamper heatmap]
+    I --> M[Duplicate + signature]
+    K --> N[Risk score<br/>with reasons]
+    L --> N
+    M --> N
+    N --> O[Review desk<br/>approve / escalate / reject]
+```
+
+Each step is a function that takes the `Document` and returns it with more filled in; the order is
+in [`findoc/pipeline.py`](findoc/pipeline.py). Every Python file in `findoc/` has line-by-line
+comments.
+
+## Engineering
+
+- **Tests and CI:** 246 tests, 94% coverage, `ruff` lint and format, all run by GitHub Actions on every push.
+- **Service:** FastAPI with OpenAPI docs, JWT and API keys, three roles, RFC 9457 errors, `/health` and Prometheus `/metrics`.
+- **Job queue:** a PostgreSQL table with `FOR UPDATE SKIP LOCKED`; 500 jobs with several workers ran exactly once each, and 2 workers were 1.97× faster than 1.
+- **Privacy:** account numbers masked in the API and covered in every image, EXIF stripped, raw uploads purged after 30 days.
+- **Deploy:** `docker compose up` for PostgreSQL, the API and N workers.
+
+## Limitations
+
+- Most evaluation is on synthetic cheques; a consented real dataset is the next step.
+- A real bank needs a template (drawn once in the template editor) before its cheques can be read.
+- The page finder can mistake a white sheet under the cheque for the page; photograph cheques on a darker surface.
+- The tamper model is trained on JPEG photos, so for videos (H.264) the heatmap is shown but not scored.
+- 3D flattening of a full-resolution phone video can take one to two minutes on a CPU.
+- Signature checking compares shape only, so a careful tracing can pass. Scores support a human reviewer; they do not replace one.
+
+## The review desk
 
 **A web service and review desk (Phase 8).** Upload photos or videos from the browser or
 through the REST API. Workers process them in the background. Every screen leads with the
@@ -45,7 +130,9 @@ fields to correct. Clicking a flag lights up its region on the page. **A** appro
 rejects and **E** escalates (an admin decides escalations), and everything goes into an
 audit trail. Results export to Excel or JSON.
 
-![Review screen](docs/images/phase8_review.png)
+| A page nothing could be read from goes to a person | Dark mode |
+| --- | --- |
+| ![Not verified](docs/images/not_verified.png) | ![Dark mode](docs/images/review_dark.png) |
 
 The review screen has:
 - a **before / after** slider between the photo as taken and the flattened page;
@@ -90,7 +177,7 @@ upload. Its template stays on that machine and is git-ignored.
 | Lost or repeated jobs | none: every document processed exactly once |
 | Bank identification, 144 synthetic cheque photos, 12 banks | 100% |
 
-## Earlier phases
+## How each stage works
 
 
 **GST invoices (Phase 7).** An invoice photo is classified (cheque / invoice / receipt / other),
@@ -286,23 +373,13 @@ Synthetic data is easier than real photos; real-capture results will be added in
 </details>
 
 <details>
-<summary>3D reconstruction and flattening module (CO-5)</summary>
+<summary>3D reconstruction and flattening module</summary>
 <p align="center"><img src="docs/diagrams/recon3d-module.png" width="760" alt="3D module"></p>
 </details>
 
 Full requirements and design: [`docs/FinDoc_Guard_SRS_SDD.pdf`](docs/FinDoc_Guard_SRS_SDD.pdf).
 
 **Learning guide:** every file is explained, phase by phase, in [`docs/learn/`](docs/learn/README.md).
-
-## Course outcome coverage
-
-| CO | Outcome | Where it's applied |
-| --- | --- | --- |
-| CO-1 | Image acquisition and processing | Quality scoring, document detection, rectification, illumination correction |
-| CO-2 | Deep learning architectures | U-Net document segmentation, LayoutLMv3, handwriting OCR, single-image 3D dewarping, tamper forensics |
-| CO-3 | Feature detection and matching | SuperPoint + LightGlue, template alignment, duplicate search |
-| CO-4 | Motion estimation and tracking | KLT tracking, keyframe selection from video |
-| **CO-5** | **3D reconstruction** | **SfM, MVS, meshing, ARAP flattening, forensic evidence mapping** |
 
 ## Roadmap
 
@@ -318,7 +395,7 @@ Each phase is a working, demoable increment released as a new minor version.
 | 5 | 0.6 | 3D reconstruction: SfM, surface fit, ARAP flattening, camera calibration | ✅ Done |
 | 6 | 0.7 | Fraud engine: tamper mapping, duplicates, signature, risk score | ✅ Done |
 | 7 | 0.8 | Invoices: classifier, rules + LayoutLMv3 extraction, GSTIN, invoice arithmetic, Excel export | ✅ Done |
-| 8 | 0.9 | Product: FastAPI, PostgreSQL, workers, React review UI (results-first in 0.9.2), Docker Compose | ✅ Done |
+| 8 | 0.9 | Product: FastAPI, PostgreSQL, workers, React review UI (results-first in 0.9.2, "security paper and stamps" design in 0.9.5), Docker Compose | ✅ Done |
 | 9 | 1.0 | Evaluation, ablations, demo video, term paper | ⏳ Next |
 
 Phase 4 was added after real phone videos showed that classical page detection depends on the
@@ -399,13 +476,13 @@ findoc-guard/
 │   ├── pipeline.py      # Stage-based pipeline and process() entry point
 │   ├── types.py         # Document, Field, CheckResult models
 │   ├── cli.py           # `findoc` command-line tool
-│   ├── preprocess/      # Phase 1  quality, detection, rectification   (CO-1)
-│   ├── segment/         # Phase 4  learned page detection: U-Net, ONNX inference (CO-2)
+│   ├── preprocess/      # Phase 1  quality, detection, rectification
+│   ├── segment/         # Phase 4  learned page detection: U-Net, ONNX inference
 │   ├── recognize/       # Phase 1-2 OCR, handwriting, MICR, amount parser
 │   ├── classify/        # Phase 7  document-type classifier (cheque/invoice/receipt/other)
-│   ├── localize/        # Phase 2  cheque templates, SIFT + RANSAC registration (CO-3)
-│   ├── track/           # Phase 3  KLT tracking, keyframes              (CO-4)
-│   ├── recon3d/         # Phase 5  SfM, surface fit, ARAP flattening, calibration (CO-5)
+│   ├── localize/        # Phase 2  cheque templates, SIFT + RANSAC registration
+│   ├── track/           # Phase 3  KLT tracking, keyframes
+│   ├── recon3d/         # Phase 5  SfM, surface fit, ARAP flattening, calibration
 │   ├── fraud/           # Phase 2  rules; Phase 6 tamper, duplicates, signature, risk score
 │   └── export/          # Phase 7  Excel export
 ├── app/                 # Phase 8  FastAPI service: routers, models, auth, job worker
@@ -418,8 +495,7 @@ findoc-guard/
 
 ## Tech stack
 
-Python · OpenCV · PyTorch · Hugging Face Transformers (LayoutLMv3) · SciPy (bundle adjustment, ARAP) · scikit-learn (tamper model) · SuperPoint + LightGlue · EasyOCR / PaddleOCR · FastAPI · SQLAlchemy · PostgreSQL ·
-React + TypeScript (Vite) · Docker Compose · GitHub Actions
+Python · OpenCV (SIFT, KLT, homography, DNN) · PyTorch (U-Net, exported to ONNX) · Hugging Face Transformers (LayoutLMv3) · SciPy (bundle adjustment, ARAP) · scikit-learn (tamper and document-type models) · EasyOCR · FastAPI · SQLAlchemy · PostgreSQL · React + TypeScript (Vite) · Docker Compose · GitHub Actions
 
 ## Responsible use
 

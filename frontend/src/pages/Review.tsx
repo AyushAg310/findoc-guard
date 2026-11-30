@@ -45,6 +45,7 @@ const DECISIONS = [
  * and the decision at the bottom (SRS S4, S5; FR-APP-01, 02). */
 export default function Review() {
   const { id = "" } = useParams();
+  useEffect(() => setStamp(null), [id]);
   const { user } = useAuth();
   const navigate = useNavigate();
   const reviewer = isReviewer(user);
@@ -58,6 +59,7 @@ export default function Review() {
   const [busy, setBusy] = useState(false);
   const [heat, setHeat] = useState(0); // heatmap overlay opacity on the Fields view, 0..1
   const [autoNext, setAutoNext] = useState(true);
+  const [stamp, setStamp] = useState<string | null>(null); // decision just stamped, for the imprint
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const leftRef = useRef<HTMLDivElement>(null);
   const zoom = useRef<ZoomHandle>(null);
@@ -165,6 +167,11 @@ export default function Review() {
         if (dirty) await api.correct(doc.id, edits);
         const d = await api.decide(doc.id, decision, comment);
         const verb = { approved: "Approved", rejected: "Rejected", escalated: "Escalated" }[decision];
+        // Press the stamp: the imprint lands on the page before moving on (skipped for reduced motion)
+        setStamp(decision);
+        if (autoNext && nextId && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          await new Promise((r) => setTimeout(r, 750));
+        }
         setEdits({});
         setComment("");
         setError(null);
@@ -263,7 +270,8 @@ export default function Review() {
         </p>
       )}
       {!running && doc.decisions.length > 0 && (
-        <p className="note-box" style={{ marginBottom: 16 }} role="status">
+        <p className="note-box decided" style={{ marginBottom: 16 }} role="status">
+          <Imprint decision={null} doc={doc} />
           {(() => {
             const d = doc.decisions[doc.decisions.length - 1];
             const verb = d.decision === "escalated" ? "Escalated" : d.decision === "approved" ? "Approved" : "Rejected";
@@ -281,6 +289,7 @@ export default function Review() {
       {!running && (
         <div className="review">
           <div className="canvas-wrap" ref={leftRef}>
+            {stamp && <Imprint decision={stamp} doc={doc} />}
             {doc.images.length > 0 && (
               <div className="view-tabs" role="tablist" aria-label="Image">
                 {[...doc.images, ...(doc.images.includes("original") && doc.images.includes("flat") ? ["compare"] : [])]
@@ -311,6 +320,8 @@ export default function Review() {
 
           <div className="panel">
             <VerdictCard doc={doc} fired={fired} active={litCheck} onPick={pickCheck} />
+
+            <SignaturePanel doc={doc} />
 
             {doc.checks.length > 0 && (
               <section className="section" aria-labelledby="checks-h">
@@ -430,7 +441,7 @@ export default function Review() {
             onChange={(e) => setComment(e.target.value)}
           />
           {DECISIONS.filter((d) => doc.allowed_decisions.includes(d.id)).map((d) => (
-            <button key={d.id} className={`btn ${d.cls}`} disabled={busy} onClick={() => decide(d.id)}>
+            <button key={d.id} className={`btn stamp ${d.cls}`} disabled={busy} onClick={() => decide(d.id)}>
               {d.label} <kbd>{d.key.toUpperCase()}</kbd>
             </button>
           ))}
@@ -801,6 +812,106 @@ function LineItems({ items }: { items: Record<string, unknown>[] }) {
             })}
           </tbody>
         </table>
+      </div>
+    </section>
+  );
+}
+
+const STAMP_WORD: Record<string, string> = { approved: "Approved", escalated: "Escalated", rejected: "Rejected" };
+
+/** The rubber-stamp mark on the page: large and animated right after a decision, then kept
+ * small in the corner of every decided document, with who stamped it and when. */
+function Imprint({ decision, doc }: { decision: string | null; doc: DocDetail }) {
+  const last = doc.decisions[doc.decisions.length - 1];
+  const kind = decision ?? (last && doc.status in STAMP_WORD ? doc.status : null);
+  if (!kind) return null;
+  const when = decision ? new Date() : new Date(last.created_at);
+  const date = when.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  return (
+    <div className={`imprint ${kind}${decision ? "" : " kept"}`} role="img" aria-label={`${STAMP_WORD[kind]} on ${date}`}>
+      <b>{STAMP_WORD[kind]}</b>
+      <small>{date} · FinDoc Guard</small>
+    </div>
+  );
+}
+
+// Same limit as SIGNATURE_THRESHOLD in findoc/fraud/signature.py: a shape distance above it is
+// a mismatch. Distance = (1 - cosine of HOG vectors) + (1 - cosine of ink grids), from 0 to 2.
+const SIGNATURE_LIMIT = 0.39;
+
+/** Signature detection at a glance: is the cheque signed, and how close is the signature to the
+ * account's saved reference signatures (shape similarity = 1 - distance / 2, as a percentage). */
+function SignaturePanel({ doc }: { doc: DocDetail }) {
+  if (doc.doc_type !== "cheque") return null;
+  const field = doc.fields.find((f) => f.name === "signature");
+  const missing = doc.checks.find((c) => c.id === "SIGNATURE_MISSING");
+  const match = doc.checks.find((c) => c.id === "SIGNATURE_MISMATCH");
+  const noRefs = doc.messages.some((m) => m.startsWith("No reference signatures"));
+  const ink = field?.normalized ? Number(field.normalized) : null;
+
+  let presence: { tone: string; text: string; detail: string };
+  if (!field && !missing) {
+    presence = { tone: "none", text: "Not checked", detail: "The bank was not recognised, so the signature box is unknown." };
+  } else if (missing?.fired || field?.value === "absent") {
+    presence = { tone: "bad", text: "Missing", detail: "No ink found in the signature box." };
+  } else {
+    presence = {
+      tone: "good",
+      text: "Present",
+      detail: ink !== null ? `Ink covers ${(ink * 100).toFixed(1)}% of the signature box.` : "Ink found in the signature box.",
+    };
+  }
+  const presenceConf = missing?.confidence ?? field?.confidence ?? null;
+
+  const dist = match ? Number(match.evidence.distance) : null;
+  const refs = match ? Number(match.evidence.references) : null;
+  const similarity = dist !== null ? Math.max(0, 1 - dist / 2) : null;
+  const needed = 1 - SIGNATURE_LIMIT / 2;
+
+  return (
+    <section className="section sig-panel" aria-labelledby="sig-h">
+      <header>
+        <h2 id="sig-h">Signature</h2>
+      </header>
+      <div className="body">
+      <div className="sig-row first">
+        <span className="sig-label">Signed</span>
+        <span className={`sig-state ${presence.tone}`}>{presence.text}</span>
+        {presenceConf !== null && presence.tone !== "none" && (
+          <span className="small muted">{Math.round(presenceConf * 100)}% sure</span>
+        )}
+      </div>
+      <p className="small muted sig-note">{presence.detail}</p>
+
+      <div className="sig-row">
+        <span className="sig-label">Matches account</span>
+        {match ? (
+          <span className={`sig-state ${match.fired ? "bad" : "good"}`}>{match.fired ? "Does not match" : "Matches"}</span>
+        ) : (
+          <span className="sig-state none">Not checked</span>
+        )}
+        {match && <span className="small muted">{Math.round(match.confidence * 100)}% sure</span>}
+      </div>
+      {similarity !== null ? (
+        <>
+          <div className="sig-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(similarity * 100)} aria-label="Shape similarity">
+            <span className={`fill ${match?.fired ? "bad" : "good"}`} style={{ width: `${similarity * 100}%` }} />
+            <span className="limit" style={{ left: `${needed * 100}%` }} title="Pass mark" />
+          </div>
+          <p className="small muted sig-note">
+            Shape similarity <b>{Math.round(similarity * 100)}%</b> (pass mark {Math.round(needed * 100)}%) with the closest of {refs} saved
+            signature{refs === 1 ? "" : "s"}. Shape distance {dist!.toFixed(2)}, limit {SIGNATURE_LIMIT}.
+          </p>
+        </>
+      ) : (
+        <p className="small muted sig-note">
+          {!field && !missing
+            ? "Add this bank on the Cheque banks page to check signatures."
+            : noRefs
+              ? "No saved signatures for this account yet: add some with findoc signatures add."
+              : "The account number was not read; enter it on the Upload page to compare signatures."}
+        </p>
+      )}
       </div>
     </section>
   );

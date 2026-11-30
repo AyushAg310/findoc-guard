@@ -17,12 +17,17 @@ The state code also decides the **tax type**: supplier and buyer in the same sta
 CGST + SGST (half each); different states pay IGST.
 """
 
+# Postpone evaluation of type hints.
 from __future__ import annotations
 
+# Regular expressions for the GSTIN format.
 import re
 
+# Base-36 alphabet: each character's value is its position.
 CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+# Format: 2 digits, PAN (5 letters, 4 digits, 1 letter), entity, Z, check character.
 GSTIN_RE = re.compile(r"^(\d{2})([A-Z]{5}\d{4}[A-Z])([1-9A-Z])Z([0-9A-Z])$")
+# State code -> state name (the first two characters of a GSTIN).
 STATES = {
     "01": "Jammu and Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh",
     "05": "Uttarakhand", "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh",
@@ -38,6 +43,7 @@ STATES = {
 # Q -> 9: in digit places EasyOCR printed Q for 9 every time it printed Q (8 of 8, laptop run)
 _TO_DIGIT = str.maketrans({"O": "0", "D": "0", "Q": "9", "I": "1", "L": "1", "S": "5", "B": "8",
                            "Z": "2", "G": "6", "A": "4"})  # fmt: skip
+# Digit-looking characters back to letters where a letter is required.
 _TO_LETTER = str.maketrans({"0": "O", "1": "I", "5": "S", "8": "B", "2": "Z", "6": "G", "4": "A"})
 # entity number: 1-9 for a business's first nine registrations in a state, letters only after
 # that (rare), so a letter that looks like a digit was almost certainly the digit
@@ -48,10 +54,15 @@ _FIXED_Z = str.maketrans({"2": "Z", "7": "Z"})
 
 def check_char(first14: str) -> str:
     """The check character for the first 14 characters of a GSTIN."""
+    # Running sum.
     total = 0
+    # Each of the first 14 characters...
     for i, ch in enumerate(first14.upper()):
+        # ...value times 1 or 2 alternately...
         p = CHARS.index(ch) * (1 if i % 2 == 0 else 2)
+        # ...add its two base-36 digits.
         total += p // 36 + p % 36
+    # Check character that brings the sum to a multiple of 36.
     return CHARS[(36 - total % 36) % 36]
 
 
@@ -59,36 +70,55 @@ def clean(text: str) -> str:
     """Upper case, separators removed, and OCR confusions fixed position by position: digits
     where the format requires digits, letters where it requires letters, a digit for a
     digit-like letter in the entity number, and Z in the 14th place (always Z)."""
+    # Upper case, no surrounding spaces.
     raw = text.strip().upper()
+    # Keep only letters and digits.
     t = re.sub(r"[^0-9A-Z]", "", raw)
     if "@" in raw:  # EasyOCR reads a leading 0 as "@" ("@7..."), or as "@O" ("@OQ..." = "09...")
         t = re.sub(r"[^0-9A-Z]", "", raw.replace("@", "0"))
+        # "@O" case: the "@" was extra, so drop it instead.
         if len(t) == 16:
             t = re.sub(r"[^0-9A-Z]", "", raw.replace("@", ""))
+    # Wrong length: cannot fix position by position.
     if len(t) != 15:
         return t
+    # Fix each part according to what it must contain.
     parts = [
+        # State code: digits.
         t[0:2].translate(_TO_DIGIT),
+        # PAN letters.
         t[2:7].translate(_TO_LETTER),
+        # PAN digits.
         t[7:11].translate(_TO_DIGIT),
+        # PAN last letter.
         t[11].translate(_TO_LETTER),
+        # Entity number.
         t[12].translate(_ENTITY),
+        # Always Z.
         t[13].translate(_FIXED_Z),
+        # Check character: left as read.
         t[14],
     ]
+    # Reassemble.
     return "".join(parts)
 
 
 def validate(text: str) -> tuple[str | None, str]:
     """(normalised GSTIN or None, reason). Valid means: format, known state code, check digit."""
+    # Normalise and fix OCR confusions first.
     g = clean(text)
+    # Wrong format.
     if not GSTIN_RE.match(g):
         return None, f"'{text}' is not in GSTIN format (2 digits, PAN, entity, Z, check)"
+    # Unknown state.
     if g[:2] not in STATES:
         return None, f"'{g}': unknown state code {g[:2]}"
+    # Compute the correct check character.
     expected = check_char(g[:14])
+    # Mismatch: mistyped, misread or invented.
     if g[14] != expected:
         return None, f"'{g}': check character is {g[14]}, should be {expected}"
+    # All good.
     return g, "valid"
 
 
@@ -108,23 +138,34 @@ CONFUSABLE = {
 def misread_fixes(text: str) -> list[str]:
     """Valid GSTINs one known OCR confusion away from ``text`` (empty if ``text`` is valid or
     no single confusion explains it)."""
+    # Normalise first.
     g = clean(text)
+    # Only for 15-character, invalid GSTINs.
     if len(g) != 15 or validate(g)[0]:
         return []
+    # Valid alternatives found.
     out = []
+    # Try each position...
     for i, ch in enumerate(g):
+        # ...with each known misread for that character.
         for alt in CONFUSABLE.get(ch, ""):
+            # Replace one character.
             cand = g[:i] + alt + g[i + 1 :]
+            # Keep it if that makes a valid GSTIN.
             if validate(cand)[0] and cand not in out:
                 out.append(cand)
+    # Possible intended GSTINs.
     return out
 
 
 def make(state: str, pan: str, entity: str = "1") -> str:
     """A valid GSTIN from its parts (for synthetic data and tests)."""
+    # First 14 characters.
     first = f"{state}{pan}{entity}Z"
+    # Append the computed check character.
     return first + check_char(first)
 
 
 def state_of(gstin: str) -> str | None:
+    # State name from the first two characters.
     return STATES.get(gstin[:2]) if gstin else None

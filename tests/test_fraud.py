@@ -312,3 +312,25 @@ def test_fraud_cli_commands(tmp_path: Path) -> None:
     assert res.exit_code == 0 and "no model trained" in res.output and (tmp_path / "t.jpg").exists()
     assert runner.invoke(app, ["index", "clear", "--yes"]).exit_code == 0
     assert "already empty" in runner.invoke(app, ["index", "clear", "--yes"]).output
+
+
+def test_unreadable_page_is_not_verified_rather_than_safe():
+    """A page with nothing read (no bank matched) must go to a person, not score 0 as "safe"."""
+    from pathlib import Path
+
+    import numpy as np
+
+    from findoc.fraud.stages import risk_stage
+    from findoc.types import Document, ExtractedField, InputKind
+
+    doc = Document(source=Path("x.jpg"), kind=InputKind.IMAGE)
+    doc.flat = np.full((50, 100, 3), 255, np.uint8)
+    doc = risk_stage(doc)
+    assert [c.id for c in doc.checks] == ["NOT_VERIFIED"]
+    assert doc.risk["band"] == "medium" and doc.risk_score == 40
+
+    read = Document(source=Path("y.jpg"), kind=InputKind.IMAGE)
+    read.flat = doc.flat
+    read.fields = [ExtractedField(name="payee", value="A B", normalized="A B")]
+    read = risk_stage(read)
+    assert read.risk_score is None  # fields were read and nothing fired: no score to give

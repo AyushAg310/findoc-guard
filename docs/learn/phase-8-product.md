@@ -507,6 +507,28 @@ reviewer's decision. Agreement says how often the risk score and the reviewer po
 way. Watched over time, a drop means a new kind of document or a drifting threshold. It is not
 a claim that the model is right.
 
+### 3.15 v0.9.5: stamps, the signature panel and "not verified"
+
+**Why a "not verified" check?** Testing with real State Bank of India cheques showed the problem:
+the bank had no template, so no field was read and no rule ran. Nothing fired, the score stayed
+at 0 and the screen said *Safe to approve*. A score of 0 meant "nothing found", not "checked and
+fine". `risk_stage` in `findoc/fraud/stages.py` now adds a `NOT_VERIFIED` check when a flattened
+page has no fields; it is worth 40 points (`POINTS` in `fraud/risk.py`), which puts the document in
+the Medium band so a person looks at it. Test: `test_unreadable_page_is_not_verified_rather_than_safe`.
+
+**The signature panel** (`SignaturePanel` in `frontend/src/pages/Review.tsx`) shows two separate
+questions. *Is it signed?* comes from the `signature` field (ink share of the box) and the
+`SIGNATURE_MISSING` check. *Does it match the account?* comes from `SIGNATURE_MISMATCH`: its
+evidence holds the shape distance and the number of saved signatures. The panel turns the
+distance into a similarity, `1 - distance / 2` (distance 0 = 100%, the 0.39 limit = about 80%),
+and draws the pass mark on the bar. When a check could not run it says why and what to do.
+
+**The look.** Colours, fonts and the guilloche pattern are CSS variables at the top of
+`styles.css`. The decision buttons are drawn as rubber stamps: a double border, uppercase slab
+type, and a noise texture applied with `mask-image`. Lesson learned: the texture is an SVG data
+URL, and writing its type as `svg%2Bxml` instead of `svg+xml` made the mask fail, which hides
+the whole button. After a decision, `Imprint` draws the dated stamp on the page.
+
 ## 4. Concepts used in this phase
 
 - **REST and status codes.**

@@ -4,30 +4,43 @@ Values come from (in order of precedence): environment variables prefixed with
 ``FINDOC_``, a local ``.env`` file, then the defaults below.
 """
 
+# Postpone evaluation of type hints.
 from __future__ import annotations
 
+# lru_cache makes get_settings() build the settings only once.
 from functools import lru_cache
+
+# Paths for files and folders.
 from pathlib import Path
 
+# Field adds defaults and descriptions to settings.
 from pydantic import Field
+
+# BaseSettings reads values from environment variables and .env automatically.
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    # Read FINDOC_* variables and a .env file; ignore unknown variables.
     model_config = SettingsConfigDict(env_prefix="FINDOC_", env_file=".env", extra="ignore")
 
     # General
+    # How much to log: DEBUG, INFO, WARNING...
     log_level: str = "INFO"
+    # Where results (JSON, images) are written.
     output_dir: Path = Path("outputs")
+    # Hardware for neural networks.
     device: str = Field(default="auto", description="'auto', 'cpu' or 'cuda'")
 
     # Capture / quality (Phase 1)
+    # Large photos are shrunk so their longest side is at most this many pixels.
     max_side_px: int = 2000
     blur_threshold: float = 100.0  # variance of Laplacian below this = blurry
     min_coverage: float = 0.25  # document area / frame area (cheques are long and thin)
 
     # Learned page detection (Phase 4): "auto" uses the model if the file exists, "off" never
     segmentation: str = "auto"
+    # Path of the exported U-Net.
     segmenter_model: Path = Path("models/docseg.onnx")
 
     # 3D reconstruction of video input (Phase 5): "auto" or "off"
@@ -40,6 +53,7 @@ class Settings(BaseSettings):
     # Folder of custom cheque templates (real banks: kept local, git-ignored). They are added
     # to the twelve built-in fictional banks.
     templates_dir: Path | None = Path("data/templates")
+    # Keypoint detector used to match a cheque to its bank template.
     feature_method: str = "sift"  # "sift" or "orb"
 
     # Invoices (Phase 7): document-type model, LayoutLMv3 model folder, which extractor to use
@@ -62,12 +76,18 @@ class Settings(BaseSettings):
     duplicate_index: Path = Path("data/index")
     # Reference signatures per account (Phase 6; private)
     signatures_dir: Path = Path("data/signatures")
+    # The trained tamper classifier.
     tamper_model: Path = Path("models/tamper.pkl")
+    # Score at or above this is Medium (send to a person).
     risk_medium: int = 30
+    # Score at or above this is High.
     risk_high: int = 70
+    # Per-check point overrides (empty = use the defaults in risk.py).
     risk_points: dict[str, float] = Field(default_factory=dict)
 
 
+# Cached: every caller shares one Settings object (tests clear the cache to change it).
 @lru_cache
 def get_settings() -> Settings:
+    # Build the settings from environment, .env and defaults.
     return Settings()

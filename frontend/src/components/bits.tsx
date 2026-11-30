@@ -79,11 +79,13 @@ export function useApiImage(docId: string, variant: string | null) {
 }
 
 export function Logo() {
+  // A bank's round seal: double ring, a guilloche wave, and a tick through the middle
   return (
-    <svg width="26" height="18" viewBox="0 0 26 18" aria-hidden="true">
-      <rect x="0.75" y="0.75" width="24.5" height="16.5" rx="2" fill="none" stroke="var(--rail-accent)" strokeWidth="1.5" />
-      <path d="M4 5h11 M4 8.5h7" stroke="var(--rail-ink)" strokeWidth="1.5" />
-      <path d="M4 13h2 M7.5 13h1 M10 13h3 M14.5 13h1 M17 13h2" stroke="var(--rail-accent)" strokeWidth="2" />
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+      <circle cx="14" cy="14" r="12.6" fill="none" stroke="var(--rail-accent)" strokeWidth="1.6" />
+      <circle cx="14" cy="14" r="9.6" fill="none" stroke="var(--rail-accent)" strokeWidth="0.8" strokeDasharray="1.4 1.2" />
+      <path d="M5.5 15.5c2.2-2.6 4.2-2.6 6 0s3.8 2.6 6 0 3.8-2.6 5 0" fill="none" stroke="var(--rail-ink)" strokeWidth="0.8" opacity="0.55" />
+      <path d="M9 14.2l3.3 3.3 6.6-7" fill="none" stroke="var(--rail-ink)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
